@@ -74,7 +74,7 @@ def LMload_model(cp_path=conf.lm_path):
     return model, start_epoch
 
 def train_once(train_data_loader, model, optimizer):
-    model.train_fedavg()
+    model.train()
     progress_bar = tqdm(range(len(train_data_loader)))
     total_loss = 0
     for batch_idx, (data, target) in enumerate(train_data_loader):

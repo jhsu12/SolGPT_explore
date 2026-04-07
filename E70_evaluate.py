@@ -28,11 +28,11 @@ dic_name = {
     'integeroverflow': '整数溢出漏洞',
 }
 dic01 = {0: '不存在该漏洞', 1: '存在该漏洞'}
-cp_path = 'checkpoint/for_dachuang/'
+cp_path = 'checkpoint/V0.0'
 for one in os.listdir(cp_path):
     print(dic_name[one.split('_')[0]], end=': ')
     cp_file = os.path.join(cp_path, one)
-    model = torch.load(cp_file)
+    model = torch.load(cp_file, weights_only=False)
     X = X.to(device)
     model.to(device)
     model.eval()

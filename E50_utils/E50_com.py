@@ -15,7 +15,7 @@ print(f'Using {device} device')
 # hyper parameter
 class Config():
     def __init__(self):
-        self.dataset    = r'D:\__dachuang2022\C20_SolGPT\dataset\v3_73\FinetuningB\reentrancy_273_directlly_from_dataset'
+        self.dataset    = r'\dataset\v3_73\FinetuningB\reentrancy_273_directlly_from_dataset'
         self.learning_rate = 0.00005 # dim
         self.epoch_num     = 50
         self.batch_size    = 4
