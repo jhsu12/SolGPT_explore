@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+
+# Deep Learning / Models
+checkpoint/
+*.pt
+*.safetensors
+*.bin
+
+# Logs and Data
+logs/
+*.log
+.DS_Store

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
 #############################################################################
-cp="checkpoint/codetokenizer/TAPT_codegpt_1/cp_4_0.8440246127727555"
-tcp="microsoft/CodeGPT-small-java-adaptedGPT2"
+cp="checkpoint/TAPT_codegpt.tokenized/TAPT_codegpt_1/cp_5_0.8571082978713803" # pretrained model path
+tcp="microsoft/CodeGPT-small-java-adaptedGPT2" # need to change to our tokenizer path later -> compare with our tokenizer and without
 rt=0
 log_path="codetokenizer.TAPT_codegpt"
 for i in $(seq 1 5);
