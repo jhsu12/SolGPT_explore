@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import csv
+import json
 import os
 from dataclasses import dataclass
 from datetime import datetime
@@ -9,7 +10,6 @@ from typing import Dict, List, Tuple
 import matplotlib.pyplot as plt
 import torch
 from transformers import GPT2Tokenizer
-
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -23,6 +23,25 @@ FOLDER_TO_VULN = {
     "ether frozen (EF)": "etherfrozen",
     "ether strict equality (SE)": "etherequality",
     "unchecked external call (UC)": "uncheckedexternalcall",
+}
+
+# JSONL category mapping. Keys are normalized category strings.
+CATEGORY_TO_VULN = {
+    "reentrancy": "reentrancy",
+    "timestamp": "timestamp",
+    "timestamp_dependency": "timestamp",
+    "delegatecall": "delegatecall",
+    "dangerous_delegatecall": "delegatecall",
+    "integeroverflow": "integeroverflow",
+    "integer_overflow": "integeroverflow",
+    "blocknumber": "blocknumber",
+    "block_number_dependency": "blocknumber",
+    "etherfrozen": "etherfrozen",
+    "ether_frozen": "etherfrozen",
+    "etherequality": "etherequality",
+    "ether_strict_equality": "etherequality",
+    "uncheckedexternalcall": "uncheckedexternalcall",
+    "unchecked_external_call": "uncheckedexternalcall",
 }
 
 TARGET_VULNS = ["reentrancy", "timestamp", "delegatecall", "integeroverflow"]
@@ -56,7 +75,12 @@ def infer_vuln_from_model_name(model_path: str) -> str:
     )
 
 
-def collect_dataset(eval_root: str, target_vuln: str) -> Tuple[List[str], List[int], Dict[str, int]]:
+def collect_dataset(
+    eval_root: str, target_vuln: str
+) -> Tuple[List[str], List[int], Dict[str, int]]:
+    if os.path.isfile(eval_root) and eval_root.lower().endswith(".jsonl"):
+        return collect_dataset_from_jsonl(eval_root, target_vuln)
+
     texts: List[str] = []
     labels: List[int] = []
     folder_counts: Dict[str, int] = {}
@@ -88,6 +112,61 @@ def collect_dataset(eval_root: str, target_vuln: str) -> Tuple[List[str], List[i
     return texts, labels, folder_counts
 
 
+def normalize_category(category: str) -> str:
+    return category.strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def collect_dataset_from_jsonl(
+    jsonl_path: str,
+    target_vuln: str,
+) -> Tuple[List[str], List[int], Dict[str, int]]:
+    texts: List[str] = []
+    labels: List[int] = []
+    category_counts: Dict[str, int] = {}
+
+    with open(jsonl_path, "r", encoding="utf-8") as f:
+        for line_idx, line in enumerate(f, start=1):
+            line = line.strip()
+            if not line:
+                continue
+
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as e:
+                raise ValueError(
+                    f"Invalid JSON on line {line_idx} in {jsonl_path}: {e}"
+                )
+
+            raw_category = str(row.get("category", "")).strip()
+            if not raw_category:
+                continue
+
+            normalized = normalize_category(raw_category)
+            mapped_vuln = CATEGORY_TO_VULN.get(normalized)
+            if mapped_vuln is None:
+                # Ignore unsupported categories while tracking their frequency.
+                category_counts[f"UNMAPPED::{raw_category}"] = (
+                    category_counts.get(f"UNMAPPED::{raw_category}", 0) + 1
+                )
+                continue
+
+            code = row.get("code_snippet")
+            if not isinstance(code, str) or not code.strip():
+                continue
+
+            texts.append(code)
+            labels.append(1 if mapped_vuln == target_vuln else 0)
+            category_counts[raw_category] = category_counts.get(raw_category, 0) + 1
+
+    if texts and sum(labels) == 0:
+        print(
+            f"[WARN] No positive samples found for target_vuln='{target_vuln}' "
+            f"in JSONL dataset: {jsonl_path}"
+        )
+
+    return texts, labels, category_counts
+
+
 def safe_div(a: float, b: float) -> float:
     return a / b if b != 0 else 0.0
 
@@ -99,9 +178,9 @@ def evaluate_single_model(
     tokenizer_name_or_path: str,
     batch_size: int,
 ) -> EvalResult:
-    texts, labels, folder_counts = collect_dataset(eval_root, target_vuln)
+    texts, labels, source_counts = collect_dataset(eval_root, target_vuln)
     if not texts:
-        raise RuntimeError(f"No Solidity files found under {eval_root}")
+        raise RuntimeError(f"No usable evaluation samples found in {eval_root}")
 
     tokenizer = GPT2Tokenizer.from_pretrained(tokenizer_name_or_path)
     tokenizer.pad_token = tokenizer.eos_token
@@ -149,9 +228,9 @@ def evaluate_single_model(
     print(f"Model: {model_path}")
     print(f"Target vulnerability: {target_vuln}")
     print(f"Dataset size: {total} (pos={positives}, neg={negatives})")
-    print("Folder counts used:")
-    for folder, c in folder_counts.items():
-        print(f"  {folder}: {c}")
+    print("Source counts used:")
+    for source_name, c in source_counts.items():
+        print(f"  {source_name}: {c}")
     print("Metrics:")
     print(f"  Accuracy : {accuracy:.6f}")
     print(f"  Precision: {precision:.6f}")
@@ -251,7 +330,9 @@ def write_csv(results: List[EvalResult], out_csv: str) -> None:
             )
 
 
-def write_log(results: List[EvalResult], out_log: str, args: argparse.Namespace) -> None:
+def write_log(
+    results: List[EvalResult], out_log: str, args: argparse.Namespace
+) -> None:
     out_dir = os.path.dirname(out_log)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -298,7 +379,9 @@ def plot_metrics(results: List[EvalResult], out_plot: str) -> None:
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
 
-    labels = [f"{r.target_vuln}\n{os.path.basename(r.model_path)[:24]}" for r in results]
+    labels = [
+        f"{r.target_vuln}\n{os.path.basename(r.model_path)[:24]}" for r in results
+    ]
     metrics = {
         "accuracy": [r.accuracy for r in results],
         "precision": [r.precision for r in results],
@@ -332,7 +415,7 @@ def main() -> None:
     parser.add_argument(
         "--eval-root",
         default="Evaluation_Dataset",
-        help="Path to Evaluation_Dataset directory",
+        help="Path to Evaluation_Dataset directory or a .jsonl evaluation file",
     )
     parser.add_argument(
         "--tokenizer",
